@@ -1,42 +1,49 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:focus_spots/main.dart';
-import 'package:focus_spots/screens/shell_screen.dart';
-import 'package:focus_spots/state/app_state.dart';
-import 'package:focus_spots/theme/app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('shows onboarding when location is not granted', (tester) async {
-    await tester.pumpWidget(const FocusSpotsApp());
-    await tester.pumpAndSettle();
-
-    expect(find.text('Allow'), findsOneWidget);
-    expect(find.text('01 / YOUR PLACES'), findsOneWidget);
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    // Location permission: 0 = denied.
+    TestWidgetsFlutterBinding.ensureInitialized()
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('flutter.baseflow.com/geolocator'),
+          (_) async => 0,
+        );
   });
 
-  testWidgets('tabs switch between Home, Spots, Friends and Stats', (tester) async {
-    tester.view.physicalSize = const Size(393 * 3, 852 * 3);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-
-    await tester.pumpWidget(AppScope(
-      state: AppState(),
-      child: MaterialApp(theme: buildAppTheme(), home: const ShellScreen()),
-    ));
+  testWidgets('onboarding leads to the home screen', (tester) async {
+    await tester.pumpWidget(const FocusSpotsApp(showOnboarding: true));
+    await tester.tap(find.text('Allow location'));
     await tester.pumpAndSettle();
-    expect(find.text('Good to see you.'), findsOneWidget);
+    expect(find.text('Start focus'), findsOneWidget);
+  });
+
+  testWidgets('bottom navigation switches tabs', (tester) async {
+    await tester.pumpWidget(const FocusSpotsApp(showOnboarding: false));
 
     await tester.tap(find.text('Spots'));
     await tester.pumpAndSettle();
-    expect(find.text('Saved spots'), findsOneWidget);
+    expect(find.text('Campus Café'), findsOneWidget);
 
     await tester.tap(find.text('Friends'));
     await tester.pumpAndSettle();
-    expect(find.text('Your study circle'), findsOneWidget);
+    expect(find.text('Add friend'), findsOneWidget);
 
     await tester.tap(find.text('Stats'));
     await tester.pumpAndSettle();
-    expect(find.text('Every minute counts.'), findsOneWidget);
+    expect(find.text('Week'), findsOneWidget);
+
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Anna');
+    await tester.tap(find.text('Save name'));
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hi, Anna!'), findsOneWidget);
   });
 }

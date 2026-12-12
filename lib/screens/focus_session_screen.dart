@@ -1,290 +1,132 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
-import '../models/models.dart';
-import '../sensors/pickup_detector.dart';
-import '../theme/app_theme.dart';
-import '../widgets/common.dart';
+import '../app_state.dart';
+import '../models.dart';
+import '../pickup_detector.dart';
 import 'session_end_screen.dart';
 
-/// Figma: "02 · Fokus-Session".
+/// Running session: shows the timer and counts pickups.
 class FocusSessionScreen extends StatefulWidget {
-  const FocusSessionScreen({
-    super.key,
-    required this.spotName,
-    this.goal = const Duration(minutes: 30),
-  });
+  const FocusSessionScreen({super.key, required this.state});
 
-  final String spotName;
-
-  /// One full turn of the progress ring.
-  final Duration goal;
+  final AppState state;
 
   @override
   State<FocusSessionScreen> createState() => _FocusSessionScreenState();
 }
 
 class _FocusSessionScreenState extends State<FocusSessionScreen> {
-  final _detector = PickupDetector();
-  final List<StreamSubscription<dynamic>> _subs = [];
-  late final DateTime _start;
-  Timer? _ticker;
-  Duration _elapsed = Duration.zero;
+  late final _detector = PickupDetector(onPickup: _onPickup);
+  final _start = DateTime.now();
+  late final String _spotName = widget.state.currentSpot?.name ?? 'No spot';
+  late final Timer _timer;
+  late final StreamSubscription<AccelerometerEvent> _accelerometer;
+  late final StreamSubscription<GyroscopeEvent> _gyroscope;
 
   @override
   void initState() {
     super.initState();
-    _start = DateTime.now();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      setState(() => _elapsed = DateTime.now().difference(_start));
-    });
-    _listenToSensors();
-  }
+    WakelockPlus.enable(); // a locked phone would stop the sensors
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
 
-  void _listenToSensors() {
+    // Errors are ignored because the simulator has no motion sensors.
     const interval = SensorInterval.gameInterval;
-    try {
-      _subs.add(accelerometerEventStream(samplingPeriod: interval).listen(
-        (e) {
-          final before = _detector.pickups;
-          _detector.onAccel([e.x, e.y, e.z]);
-          if (_detector.pickups != before && mounted) setState(() {});
-        },
-        onError: (_) {},
-        cancelOnError: true,
-      ));
-      _subs.add(gyroscopeEventStream(samplingPeriod: interval).listen(
-        (e) => _detector.onGyro([e.x, e.y, e.z]),
-        onError: (_) {},
-        cancelOnError: true,
-      ));
-    } catch (_) {
-      // No motion sensors (e.g. simulator) – the session still works.
-    }
+    _accelerometer = accelerometerEventStream(samplingPeriod: interval).listen(
+        (e) => _detector.onAccelerometer(e.x, e.y, e.z),
+        onError: (_) {});
+    _gyroscope = gyroscopeEventStream(samplingPeriod: interval).listen(
+        (e) => _detector.onGyroscope(e.x, e.y, e.z),
+        onError: (_) {});
   }
 
   @override
   void dispose() {
-    _ticker?.cancel();
-    for (final s in _subs) {
-      s.cancel();
-    }
+    WakelockPlus.disable();
+    _timer.cancel();
+    _accelerometer.cancel();
+    _gyroscope.cancel();
     super.dispose();
+  }
+
+  void _onPickup() {
+    if (widget.state.vibrate) HapticFeedback.vibrate();
+    setState(() {});
   }
 
   void _end() {
     final end = DateTime.now();
-    // Tapping "End" means picking the phone up – don't count that one.
     var pickups = _detector.pickups;
+    // Picking up the phone to tap "End" does not count.
     final last = _detector.lastPickup;
-    if (last != null && end.difference(last) < const Duration(seconds: 5)) {
-      pickups = math.max(0, pickups - 1);
-    }
-    Navigator.of(context).pushReplacement(MaterialPageRoute(
-      builder: (_) => SessionEndScreen(
-        result: FocusSessionResult(
-          spotName: widget.spotName,
-          start: _start,
-          end: end,
-          pickups: pickups,
-        ),
+    if (last != null && end.difference(last).inSeconds < 5) pickups--;
+
+    final session = FocusSession(
+        spotName: _spotName, start: _start, end: end, pickups: pickups);
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SessionEndScreen(state: widget.state, session: session),
       ),
-    ));
-  }
-
-  String get _clock {
-    final h = _elapsed.inHours;
-    final m = _elapsed.inMinutes % 60;
-    final s = _elapsed.inSeconds % 60;
-    String two(int v) => v.toString().padLeft(2, '0');
-    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
-  }
-
-  double get _progress {
-    final goal = widget.goal.inSeconds;
-    if (goal <= 0) return 0;
-    return (_elapsed.inSeconds / goal).clamp(0.0, 1.0);
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
-      child: PopScope(
-        canPop: false, // Leave only via "End".
+    final elapsed = DateTime.now().difference(_start);
+    final last = _detector.lastPickup;
+    // The screen turns red for a few seconds after each pickup.
+    final justPickedUp =
+        last != null && DateTime.now().difference(last).inSeconds < 4;
+    final clock = elapsed.toString().split('.').first; // h:mm:ss
+
+    return PopScope(
+      canPop: false, // leave only via "End"
+      child: Theme(
+        data: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark),
         child: Scaffold(
-          backgroundColor: AppColors.sessionBg,
-          body: SafeArea(
+          backgroundColor: justPickedUp ? Colors.red.shade900 : null,
+          appBar: AppBar(
+            title: const Text('Focus mode'),
+            automaticallyImplyLeading: false,
+          ),
+          body: Center(
             child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const SizedBox(height: 38),
-                Text('FOCUS MODE',
-                    style: inter(11, weight: w600, color: AppColors.sessionEyebrow)),
-                Expanded(
-                  child: Center(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        children: [
-                          _TimerRing(progress: _progress, clock: _clock),
-                          const SizedBox(height: 29),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const FigmaSvg('assets/figma/session/pin.svg'),
-                              const SizedBox(width: 8),
-                              Text(widget.spotName,
-                                  style: inter(17,
-                                      weight: w500, color: AppColors.sessionSpot)),
-                            ],
-                          ),
-                          const SizedBox(height: 20),
-                          _PickupPill(count: _detector.pickups),
-                          const SizedBox(height: 43),
-                          Text(
-                            'Put your phone down\nwith the screen facing up.',
-                            textAlign: TextAlign.center,
-                            style: inter(14,
-                                color: AppColors.sessionMuted, height: 20 / 14),
-                          ),
-                          const SizedBox(height: 23),
-                          _EndButton(onTap: _end),
-                          const SizedBox(height: 24),
-                        ],
+                Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SizedBox.square(
+                      dimension: 240,
+                      child: CircularProgressIndicator(
+                        value: elapsed.inSeconds / (widget.state.goalMinutes * 60),
+                        backgroundColor: Colors.white12,
                       ),
                     ),
-                  ),
+                    Text(clock, style: const TextStyle(fontSize: 48)),
+                  ],
                 ),
+                const SizedBox(height: 32),
+                Text(_spotName),
+                const SizedBox(height: 16),
+                const Icon(Icons.back_hand, size: 32),
+                Text('${_detector.pickups}',
+                    style: const TextStyle(
+                        fontSize: 56, fontWeight: FontWeight.bold)),
+                Text(_detector.pickups == 1 ? 'Pickup' : 'Pickups'),
+                const SizedBox(height: 16),
+                Text(justPickedUp
+                    ? 'Pickup detected! Put your phone down again.'
+                    : 'Put your phone down with the screen facing up.'),
+                const SizedBox(height: 32),
+                FilledButton(onPressed: _end, child: const Text('End')),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TimerRing extends StatelessWidget {
-  const _TimerRing({required this.progress, required this.clock});
-
-  final double progress;
-  final String clock;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 289,
-      height: 289,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          const FigmaSvg('assets/figma/session/timer_base.svg'),
-          const FigmaSvg('assets/figma/session/timer_inner.svg'),
-          // The Figma file shows a static 81 % arc; here it follows the timer.
-          CustomPaint(
-            size: const Size(289, 289),
-            painter: _ProgressArcPainter(progress),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  clock,
-                  style: inter(64, weight: w300, color: AppColors.sessionTime)
-                      .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                ),
-                const SizedBox(height: 4),
-                Text('IN FOCUS',
-                    style: inter(11, weight: w500, color: AppColors.sessionMuted)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProgressArcPainter extends CustomPainter {
-  _ProgressArcPainter(this.progress);
-
-  final double progress;
-
-  // Matches the Figma arc: 4 px wide along the outer edge of the ring.
-  static const _stroke = 4.05;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (progress <= 0) return;
-    final rect = Rect.fromLTWH(
-      _stroke / 2,
-      _stroke / 2,
-      size.width - _stroke,
-      size.height - _stroke,
-    );
-    final paint = Paint()
-      ..color = AppColors.sessionProgress
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = _stroke
-      ..strokeCap = StrokeCap.butt;
-    canvas.drawArc(rect, -math.pi / 2, 2 * math.pi * progress, false, paint);
-  }
-
-  @override
-  bool shouldRepaint(_ProgressArcPainter old) => old.progress != progress;
-}
-
-class _PickupPill extends StatelessWidget {
-  const _PickupPill({required this.count});
-
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 37,
-      padding: const EdgeInsets.only(left: 13, right: 20),
-      decoration: BoxDecoration(
-        color: AppColors.sessionPill,
-        borderRadius: BorderRadius.circular(19),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const FigmaSvg('assets/figma/session/hand.svg'),
-          const SizedBox(width: 10),
-          Text(pickupsLabel(count),
-              style: inter(14, color: AppColors.sessionPillText)),
-        ],
-      ),
-    );
-  }
-}
-
-class _EndButton extends StatelessWidget {
-  const _EndButton({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 155,
-      height: 43,
-      child: Material(
-        color: AppColors.sessionButton,
-        borderRadius: BorderRadius.circular(23),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Center(
-            child: Text('End',
-                style: inter(15, weight: w500, color: AppColors.sessionButtonText)),
           ),
         ),
       ),

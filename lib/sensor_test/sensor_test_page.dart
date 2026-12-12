@@ -9,7 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import '../firebase_init.dart';
-import '../sensors/pickup_detector.dart';
+import '../pickup_detector.dart';
 
 class SensorTestApp extends StatelessWidget {
   const SensorTestApp({super.key});
@@ -32,7 +32,7 @@ class SensorTestPage extends StatefulWidget {
 }
 
 class _SensorTestPageState extends State<SensorTestPage> {
-  final _pickup = PickupDetector();
+  final _pickup = PickupDetector(onPickup: () {});
   final List<StreamSubscription<dynamic>> _subs = [];
 
   List<double>? _accel;
@@ -46,12 +46,12 @@ class _SensorTestPageState extends State<SensorTestPage> {
     super.initState();
     _subs.add(accelerometerEventStream().listen((e) {
       _accel = [e.x, e.y, e.z];
-      _pickup.onAccel(_accel!);
+      _pickup.onAccelerometer(e.x, e.y, e.z);
       setState(() {});
     }));
     _subs.add(gyroscopeEventStream().listen((e) {
       _gyro = [e.x, e.y, e.z];
-      _pickup.onGyro(_gyro!);
+      _pickup.onGyroscope(e.x, e.y, e.z);
     }));
     _startGps();
     _testFirebase();
@@ -149,10 +149,9 @@ class _SensorTestPageState extends State<SensorTestPage> {
           ListTile(
             leading: const Icon(Icons.back_hand),
             title: Text('Pickups: ${_pickup.pickups}'),
-            subtitle: Text('Status: ${_pickup.state.name}'),
             trailing: IconButton(
               icon: const Icon(Icons.restart_alt),
-              onPressed: () => setState(_pickup.resetCount),
+              onPressed: () => setState(() => _pickup.pickups = 0),
             ),
           ),
         ],

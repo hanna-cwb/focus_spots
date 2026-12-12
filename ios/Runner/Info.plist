@@ -70,5 +70,7 @@
 	<string>Focus Spots erkennt, ob du an einem deiner Lernorte bist.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Focus Spots erkennt, wann du dein Handy aufnimmst.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Focus Spots verwendet ein Foto als dein Profilbild.</string>
 </dict>
 </plist>
