@@ -12,7 +12,7 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final studying = state.friends.where((f) => f.spot != null);
+    final studying = state.friends.where((f) => f.isStudying);
 
     return ListView(
       padding: const EdgeInsets.all(16),

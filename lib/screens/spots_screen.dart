@@ -16,10 +16,11 @@ class SpotsScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (state.spots.isEmpty) const Text('No spots saved yet.'),
         for (final spot in state.spots)
           Card(
             child: ListTile(
-              leading: Icon(spot.icon),
+              leading: const Icon(Icons.place),
               title: Text(spot.name),
               subtitle: Text('${spot.radius.round()} m · '
                   '${spot == state.currentSpot ? "You're here" : spot.shared ? 'Shared spot' : 'Only you'}'),

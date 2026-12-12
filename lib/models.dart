@@ -1,12 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart';
 
 class Spot {
   const Spot({
     required this.name,
     required this.radius,
     required this.shared,
-    this.icon = Icons.place,
     this.latitude,
     this.longitude,
   });
@@ -15,7 +13,6 @@ class Spot {
       : name = map['name'],
         radius = map['radius'].toDouble(),
         shared = map['shared'],
-        icon = Icons.place,
         latitude = map['latitude'],
         longitude = map['longitude'];
 
@@ -30,17 +27,30 @@ class Spot {
   final String name;
   final double radius; // in meters
   final bool shared;
-  final IconData icon;
   final double? latitude;
   final double? longitude;
 }
 
 class Friend {
-  const Friend(this.name, {this.spot, this.minutes = 0});
+  Friend.fromMap(this.id, Map<String, dynamic> map)
+      : name = (map['name'] ?? '') == '' ? 'No name' : map['name'],
+        studyingAt = map['studyingAt'],
+        studyingSince = (map['studyingSince'] as Timestamp?)?.toDate(),
+        weekMinutes = map['weekMinutes'] ?? 0,
+        weekStart = (map['weekStart'] as Timestamp?)?.toDate() ?? DateTime(0);
 
+  final String id;
   final String name;
-  final String? spot; // null = offline
-  final int minutes;
+  final String? studyingAt; // null = private spot
+  final DateTime? studyingSince; // null = offline
+  final int weekMinutes;
+  final DateTime weekStart;
+
+  int get studyingMinutes =>
+      studyingSince == null ? 0 : DateTime.now().difference(studyingSince!).inMinutes;
+
+  /// After 4 hours the app was probably closed during a session.
+  bool get isStudying => studyingSince != null && studyingMinutes < 4 * 60;
 }
 
 class FocusSession {

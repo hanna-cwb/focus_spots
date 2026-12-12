@@ -28,7 +28,7 @@ void main() {
 
     await tester.tap(find.text('Spots'));
     await tester.pumpAndSettle();
-    expect(find.text('Campus Café'), findsOneWidget);
+    expect(find.text('Save this spot'), findsOneWidget);
 
     await tester.tap(find.text('Friends'));
     await tester.pumpAndSettle();

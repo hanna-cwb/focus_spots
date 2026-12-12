@@ -30,8 +30,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _saveName() {
-    widget.state.name = _name.text.trim();
-    widget.state.saveSettings();
+    widget.state.saveName(_name.text.trim());
     FocusScope.of(context).unfocus(); // closes the keyboard
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('Name saved.')));

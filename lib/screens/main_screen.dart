@@ -25,8 +25,10 @@ class _MainScreenState extends State<MainScreen> {
     super.initState();
     // Checks the permission again when the user returns from the iPhone settings.
     _lifecycle = AppLifecycleListener(onShow: _state.updateSpotDetection);
-    _state.loadSettings().then((_) => _state.updateSpotDetection());
-    _state.loadFromCloud();
+    _state.loadSettings().then((_) {
+      _state.updateSpotDetection();
+      _state.loadFromCloud();
+    });
   }
 
   @override

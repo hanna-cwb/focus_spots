@@ -17,18 +17,36 @@ class FriendsScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (state.friends.isEmpty) const Text('No friends added yet.'),
         for (final friend in state.friends)
           Card(
             child: ListTile(
               leading: CircleAvatar(
                 backgroundColor:  Color.fromARGB(255, 1, 97, 88),
                 foregroundColor: Colors.white,
-                child: Text(friend.name[0]),
+                child: Text(friend.name.characters.first),
               ),
               title: Text(friend.name),
-              subtitle: Text(friend.spot == null
-                  ? 'Offline'
-                  : 'At ${friend.spot} for ${friend.minutes} min'),
+              subtitle: Text(friend.isStudying
+                  ? 'Studying${friend.studyingAt == null ? '' : ' at ${friend.studyingAt}'}'
+                      ' for ${friend.studyingMinutes} min'
+                  : 'Offline'),
+              trailing: IconButton(
+                icon: const Icon(Icons.person_remove),
+                onPressed: () => state.removeFriend(friend.id),
+              ),
+            ),
+          ),
+        for (final request in state.requests)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.person_add),
+              title: Text(request.name),
+              subtitle: const Text('Wants to be your friend'),
+              trailing: FilledButton(
+                onPressed: () => state.acceptFriend(request.id),
+                child: const Text('Accept'),
+              ),
             ),
           ),
         const SizedBox(height: 8),
@@ -39,7 +57,7 @@ class FriendsScreen extends StatelessWidget {
             context: context,
             isScrollControlled: true,
             showDragHandle: true,
-            builder: (_) => AddFriendSheet(friendCode: state.friendCode),
+            builder: (_) => AddFriendSheet(state: state),
           ),
         ),
         const SizedBox(height: 24),
@@ -53,10 +71,10 @@ class FriendsScreen extends StatelessWidget {
                 if (i > 0) const Divider(height: 1),
                 ListTile(
                   leading: Text('${i + 1}.', style: textTheme.titleLarge),
-                  title: Text(ranking[i].key),
-                  trailing: Text(formatMinutes(ranking[i].value),
+                  title: Text(ranking[i].name),
+                  trailing: Text(formatMinutes(ranking[i].minutes),
                       style: textTheme.titleMedium),
-                  tileColor: ranking[i].key == 'You' ? Colors.teal.shade100 : null,
+                  tileColor: ranking[i].name == 'You' ? Colors.teal.shade100 : null,
                 ),
               ],
             ],
@@ -68,9 +86,9 @@ class FriendsScreen extends StatelessWidget {
 }
 
 class AddFriendSheet extends StatefulWidget {
-  const AddFriendSheet({super.key, required this.friendCode});
+  const AddFriendSheet({super.key, required this.state});
 
-  final String friendCode;
+  final AppState state;
 
   @override
   State<AddFriendSheet> createState() => _AddFriendSheetState();
@@ -79,11 +97,15 @@ class AddFriendSheet extends StatefulWidget {
 class _AddFriendSheetState extends State<AddFriendSheet> {
   String _code = '';
 
-  void _send() {
-    // TODO: send the request via Firestore.
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Friend request sent to code $_code.')),
-    );
+  Future<void> _send() async {
+    var message = 'Request sent.';
+    try {
+      if (!await widget.state.addFriend(_code)) message = 'Code not found.';
+    } catch (_) {
+      message = 'No connection.';
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     Navigator.pop(context);
   }
 
@@ -111,18 +133,23 @@ class _AddFriendSheetState extends State<AddFriendSheet> {
           ),
           const SizedBox(height: 8),
           FilledButton(
-            onPressed: _code.length == 6 ? _send : null,
-            child: const Text('Send request'),
+            onPressed:
+                _code.length == 6 && widget.state.name.isNotEmpty ? _send : null,
+            child: Text(widget.state.name.isEmpty
+                ? 'Set your name in the profile first'
+                : 'Send request'),
           ),
           const SizedBox(height: 16),
           ListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text(widget.friendCode),
+            title: Text(widget.state.friendCode.isEmpty
+                ? 'Not available'
+                : widget.state.friendCode),
             subtitle: const Text('Your friend code'),
             trailing: IconButton(
               icon: const Icon(Icons.copy),
               onPressed: () =>
-                  Clipboard.setData(ClipboardData(text: widget.friendCode)),
+                  Clipboard.setData(ClipboardData(text: widget.state.friendCode)),
             ),
           ),
         ],

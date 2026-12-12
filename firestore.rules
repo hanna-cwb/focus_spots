@@ -5,6 +5,18 @@ service cloud.firestore {
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
+    // A profile is visible to the people in its friends list.
+    match /profiles/{uid} {
+      allow read: if request.auth != null &&
+          (request.auth.uid == uid || request.auth.uid in resource.data.friends);
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+    // Codes can be looked up one by one, but not listed.
+    match /friendCodes/{code} {
+      allow get: if request.auth != null;
+      allow create: if request.auth != null &&
+          request.resource.data.uid == request.auth.uid;
+    }
     // Used by lib/main_sensor_test.dart
     match /_connection_test/ping {
       allow read, write: if true;

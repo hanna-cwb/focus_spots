@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -10,36 +11,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
 
-/// Data shared by all screens. Own spots and sessions are stored in Firestore,
-/// the entries in the lists below are demo data.
+/// Data shared by all screens, stored in Firestore.
 class AppState extends ChangeNotifier {
-  final List<Spot> spots = [
-    const Spot(name: 'Library', radius: 100, shared: true, icon: Icons.menu_book),
-    const Spot(name: 'Campus Café', radius: 75, shared: true, icon: Icons.local_cafe),
-    const Spot(name: 'Home', radius: 50, shared: false, icon: Icons.home),
-  ];
+  final List<Spot> spots = [];
+  final List<FocusSession> sessions = [];
 
-  final List<Friend> friends = const [
-    Friend('Mia', spot: 'Library', minutes: 40),
-    Friend('Jonas', spot: 'Campus Café', minutes: 25),
-    Friend('Lea', spot: 'Library', minutes: 12),
-    Friend('Alex'),
-  ];
-
-  final String friendCode = '619382';
-
-  final List<FocusSession> sessions = [
-    _demoSession(33, 15, 'Library', 90, 4),
-    _demoSession(30, 10, 'Home', 50, 5),
-    _demoSession(12, 19, 'Home', 40, 6),
-    _demoSession(9, 9, 'Library', 110, 2),
-    _demoSession(8, 14, 'Campus Café', 60, 5),
-    _demoSession(5, 10, 'Library', 60, 1),
-    _demoSession(4, 13, 'Campus Café', 75, 4),
-    _demoSession(3, 20, 'Home', 45, 3),
-    _demoSession(2, 9, 'Library', 80, 1),
-    _demoSession(1, 14, 'Library', 120, 3),
-  ];
+  String friendCode = '';
+  List<String> _friendIds = []; // people who may see my profile
+  List<Friend> _addedMe = []; // people whose profile I may see
 
   // Profile and settings, stored on the phone.
   String name = '';
@@ -51,17 +30,32 @@ class AppState extends ChangeNotifier {
 
   Spot? currentSpot;
   StreamSubscription<Position>? _positions;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _profiles;
 
-  List<FocusSession> get weekSessions {
+  DateTime get _monday {
     final now = DateTime.now();
-    final monday = DateTime(now.year, now.month, now.day - now.weekday + 1);
-    return sessions.where((s) => !s.start.isBefore(monday)).toList();
+    return DateTime(now.year, now.month, now.day - now.weekday + 1);
   }
 
+  List<FocusSession> get weekSessions =>
+      sessions.where((s) => !s.start.isBefore(_monday)).toList();
+
+  /// Friends have added each other. If only the other person did it,
+  /// it is an open request.
+  List<Friend> get friends =>
+      _addedMe.where((f) => _friendIds.contains(f.id)).toList();
+  List<Friend> get requests =>
+      _addedMe.where((f) => !_friendIds.contains(f.id)).toList();
+
   /// Weekly focus minutes per person, best first.
-  List<MapEntry<String, int>> get ranking =>
-      {'Mia': 490, 'You': sumMinutes(weekSessions), 'Jonas': 345}.entries.toList()
-        ..sort((a, b) => b.value.compareTo(a.value));
+  List<({String name, int minutes})> get ranking => [
+        (name: 'You', minutes: sumMinutes(weekSessions)),
+        for (final friend in friends)
+          (
+            name: friend.name,
+            minutes: friend.weekStart.isBefore(_monday) ? 0 : friend.weekMinutes,
+          ),
+      ]..sort((a, b) => b.minutes.compareTo(a.minutes));
 
   void addSpot(Spot spot) {
     spots.add(spot);
@@ -74,36 +68,63 @@ class AppState extends ChangeNotifier {
     sessions.add(session);
     notifyListeners();
     _saveToCloud('sessions', session.toMap());
+    _updateProfile({
+      'weekMinutes': sumMinutes(weekSessions),
+      'weekStart': _monday,
+    });
   }
 
-  static FocusSession _demoSession(
-      int daysAgo, int hour, String spot, int minutes, int pickups) {
-    final now = DateTime.now();
-    final start = DateTime(now.year, now.month, now.day - daysAgo, hour);
-    return FocusSession(
-      spotName: spot,
-      start: start,
-      end: start.add(Duration(minutes: minutes)),
-      pickups: pickups,
-    );
+  /// Shows friends that I am studying, the name only for shared spots.
+  void startStudying() {
+    final spot = currentSpot;
+    _updateProfile({
+      'studyingAt': spot != null && spot.shared ? spot.name : null,
+      'studyingSince': DateTime.now(),
+    });
   }
 
-  /// Every user has an own document. The anonymous login happens only once.
-  Future<DocumentReference<Map<String, dynamic>>> _userDocument() async {
+  void stopStudying() => _updateProfile({'studyingSince': null});
+
+  /// Sends a request. Returns false if the code does not exist or is my own.
+  Future<bool> addFriend(String code) async {
+    final doc = await _db.collection('friendCodes').doc(code).get();
+    if (!doc.exists || doc['uid'] == await _userId()) return false;
+    await acceptFriend(doc['uid']);
+    return true;
+  }
+
+  Future<void> acceptFriend(String id) async {
+    _friendIds.add(id);
+    notifyListeners();
+    await _updateProfile({'friends': FieldValue.arrayUnion([id])});
+  }
+
+  Future<void> removeFriend(String id) async {
+    _friendIds.remove(id);
+    notifyListeners();
+    await _updateProfile({'friends': FieldValue.arrayRemove([id])});
+  }
+
+  FirebaseFirestore get _db => FirebaseFirestore.instance;
+
+  /// The anonymous login happens only once.
+  Future<String> _userId() async {
     final auth = FirebaseAuth.instance;
     final user = auth.currentUser ?? (await auth.signInAnonymously()).user!;
-    return FirebaseFirestore.instance.collection('users').doc(user.uid);
+    return user.uid;
   }
 
   Future<void> loadFromCloud() async {
     try {
-      final user = await _userDocument();
+      final id = await _userId();
+      final user = _db.collection('users').doc(id);
       final savedSpots = await user.collection('spots').get();
       final savedSessions = await user.collection('sessions').get();
       spots.addAll(savedSpots.docs.map((doc) => Spot.fromMap(doc.data())));
       sessions.addAll(
           savedSessions.docs.map((doc) => FocusSession.fromMap(doc.data())));
       cloudConnected = true;
+      await _loadProfile(id);
     } catch (e) {
       debugPrint('Loading from Firestore failed: $e');
     }
@@ -115,10 +136,56 @@ class AppState extends ChangeNotifier {
     if (position != null) _updateCurrentSpot(position);
   }
 
+  /// Loads the own profile and listens to everyone who added me as a friend.
+  Future<void> _loadProfile(String id) async {
+    final profile = (await _db.collection('profiles').doc(id).get()).data();
+    _friendIds = List<String>.from(profile?['friends'] ?? []);
+    if (name.isEmpty) name = profile?['name'] ?? '';
+    friendCode = profile?['code'] ?? await _createFriendCode(id);
+    await _updateProfile({
+      'name': name,
+      'code': friendCode,
+      'weekMinutes': sumMinutes(weekSessions),
+      'weekStart': _monday,
+      'studyingSince': null,
+    });
+
+    _profiles = _db
+        .collection('profiles')
+        .where('friends', arrayContains: id)
+        .snapshots()
+        .listen((result) {
+      _addedMe = [
+        for (final doc in result.docs) Friend.fromMap(doc.id, doc.data()),
+      ];
+      notifyListeners();
+    }, onError: (e) => debugPrint('Loading friends failed: $e'));
+  }
+
+  Future<String> _createFriendCode(String id) async {
+    while (true) {
+      final code = '${100000 + Random().nextInt(900000)}';
+      final doc = _db.collection('friendCodes').doc(code);
+      if ((await doc.get()).exists) continue; // already taken
+      await doc.set({'uid': id});
+      return code;
+    }
+  }
+
+  /// Updates the part of my data that friends can see.
+  Future<void> _updateProfile(Map<String, dynamic> data) async {
+    try {
+      final id = await _userId();
+      await _db.collection('profiles').doc(id).set(data, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('Updating the profile failed: $e');
+    }
+  }
+
   Future<void> _saveToCloud(String collection, Map<String, dynamic> data) async {
     try {
-      final user = await _userDocument();
-      await user.collection(collection).add(data);
+      final id = await _userId();
+      await _db.collection('users').doc(id).collection(collection).add(data);
       cloudConnected = true;
     } catch (e) {
       debugPrint('Saving to Firestore failed: $e');
@@ -135,6 +202,12 @@ class AppState extends ChangeNotifier {
     final savedPhoto = prefs.getString('photo');
     if (savedPhoto != null) photo = base64Decode(savedPhoto);
     notifyListeners();
+  }
+
+  Future<void> saveName(String newName) async {
+    name = newName;
+    await saveSettings();
+    await _updateProfile({'name': name});
   }
 
   Future<void> saveSettings() async {
@@ -167,7 +240,6 @@ class AppState extends ChangeNotifier {
     if (on == locationOn) return;
 
     if (on) {
-      currentSpot = spots.first; // demo spot until GPS finds a saved one
       _positions = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(distanceFilter: 10),
       ).listen(_updateCurrentSpot, onError: (_) {});
@@ -182,8 +254,6 @@ class AppState extends ChangeNotifier {
   /// Selects the nearest spot whose radius contains the position.
   void _updateCurrentSpot(Position position) {
     final located = spots.where((s) => s.latitude != null);
-    if (located.isEmpty) return; // demo spots have no coordinates
-
     Spot? nearest;
     var nearestDistance = double.infinity;
     for (final spot in located) {
@@ -201,6 +271,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _positions?.cancel();
+    _profiles?.cancel();
     super.dispose();
   }
 }

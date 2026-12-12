@@ -31,6 +31,7 @@ class _FocusSessionScreenState extends State<FocusSessionScreen> {
   @override
   void initState() {
     super.initState();
+    widget.state.startStudying();
     WakelockPlus.enable(); // a locked phone would stop the sensors
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
 
@@ -59,6 +60,7 @@ class _FocusSessionScreenState extends State<FocusSessionScreen> {
   }
 
   void _end() {
+    widget.state.stopStudying();
     final end = DateTime.now();
     var pickups = _detector.pickups;
     // Picking up the phone to tap "End" does not count.
