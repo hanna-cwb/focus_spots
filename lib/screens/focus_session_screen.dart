@@ -123,8 +123,8 @@ class _FocusSessionScreenState extends State<FocusSessionScreen> {
                 Text(_detector.pickups == 1 ? 'Pickup' : 'Pickups'),
                 const SizedBox(height: 16),
                 Text(justPickedUp
-                    ? 'Pickup detected! Put your phone down again.'
-                    : 'Put your phone down with the screen facing up.'),
+                    ? 'Pickup detected!'
+                    : 'Stay focused!'),
                 const SizedBox(height: 32),
                 FilledButton(onPressed: _end, child: const Text('End')),
               ],
